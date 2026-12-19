@@ -8,41 +8,65 @@
   var GREEN = [46, 160, 67];
   var RED = [207, 34, 46];
 
-  // Resolve path to fpl.json accurately from root or /post/
-  var isPost = window.location.pathname.indexOf('/post/') !== -1;
-  var jsonPath = isPost ? '../fpl.json' : 'fpl.json';
+  function resolveJsonPath() {
+    var scriptEl = document.currentScript;
+    if (scriptEl) {
+      var configured = scriptEl.getAttribute('data-fpl-json');
+      if (configured) return configured;
+    }
+    return window.location.pathname.indexOf('/post/') !== -1 ? '../fpl.json' : 'fpl.json';
+  }
+
+  function isFiniteNumber(value) {
+    return typeof value === 'number' && Number.isFinite(value);
+  }
+
+  var jsonPath = resolveJsonPath();
 
   fetch(jsonPath, { cache: 'no-store' })
-    .then(function (r) { return r.json(); })
-    .then(function (d) {
-      var s = Math.max(-1, Math.min(1, d.score || 0));
-      var tint = s >= 0 ? GREEN : RED;
+    .then(function (response) {
+      if (!response.ok) {
+        throw new Error('Failed to load FPL data: HTTP ' + response.status);
+      }
+      return response.json();
+    })
+    .then(function (data) {
+      if (!data || typeof data !== 'object' || !isFiniteNumber(data.score)) {
+        return;
+      }
+
+      var score = Math.max(-1, Math.min(1, data.score));
+      var tint = score >= 0 ? GREEN : RED;
       // A small floor so a typical 5-point miss/beat is actually visible,
       // without turning a blowout gameweek into a solid red/green wall.
-      var a = Math.abs(s) < 0.02 ? 0 : Math.min(0.42, 0.14 + Math.abs(s) * 0.32);
-      var mix = tint.map(function (c) { return Math.round(255 * (1 - a) + c * a); });
+      var alpha = Math.abs(score) < 0.02 ? 0 : Math.min(0.42, 0.14 + Math.abs(score) * 0.32);
+      var mix = tint.map(function (c) {
+        return Math.max(0, Math.min(255, Math.round(255 * (1 - alpha) + c * alpha)));
+      });
       var color = 'rgb(' + mix.join(',') + ')';
-      
-      document.documentElement.style.backgroundColor = color;
-      if (document.body) {
-        document.body.style.backgroundColor = color;
-      }
+
+      document.documentElement.style.setProperty('--fpl-bg', color);
 
       try {
         sessionStorage.setItem('fpl_bg_color', color);
         localStorage.setItem('fpl_bg_color', color);
-      } catch (e) {}
+      } catch (e) {
+        // Storage unavailable
+      }
 
       var note = document.getElementById('fpl-mood-note');
-      if (note && d.event != null) {
-        var noteText = 'This page is tinted by my FPL mood \u2014 GW' + d.event +
-          ': ' + d.points + ' pts vs a global average of ' + d.average + '.';
-        note.textContent = noteText;
-        try {
-          sessionStorage.setItem('fpl_mood_note', noteText);
-          localStorage.setItem('fpl_mood_note', noteText);
-        } catch (e) {}
+      if (
+        note &&
+        isFiniteNumber(data.event) &&
+        isFiniteNumber(data.points) &&
+        isFiniteNumber(data.average)
+      ) {
+        note.textContent =
+          'This page is tinted by my FPL mood \u2014 GW' + data.event +
+          ': ' + data.points + ' pts vs a global average of ' + data.average + '.';
       }
     })
-    .catch(function () { /* no data, no tint */ });
+    .catch(function () {
+      /* No data or network error: keep default background */
+    });
 })();

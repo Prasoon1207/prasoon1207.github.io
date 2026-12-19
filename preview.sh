@@ -1,51 +1,73 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DIR"
 
-PORT=${1:-8000}
+PORT="${1:-8000}"
 
-# Automatically free the port if a previous preview server was left running or suspended
-if lsof -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
-    echo "⚠️ Port $PORT is already in use by a previous process."
-    echo "🧹 Automatically terminating previous preview process..."
-    PREV_PID=$(lsof -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null)
-    if [ -n "$PREV_PID" ]; then
-        kill -9 $PREV_PID 2>/dev/null || true
-        sleep 1
-    fi
+# Validate PORT is an integer in 1024..65535
+case "$PORT" in
+    ''|*[!0-9]*)
+        echo "❌ Error: Port must be an integer between 1024 and 65535." >&2
+        exit 1
+        ;;
+esac
+if [ "$PORT" -lt 1024 ] || [ "$PORT" -gt 65535 ]; then
+    echo "❌ Error: Port must be between 1024 and 65535." >&2
+    exit 1
 fi
 
-# If port is still taken by another application, find the next available port
-while lsof -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; do
-    PORT=$((PORT + 1))
-done
+# Stop a stale preview_server.py on this port (never kill unrelated processes)
+if command -v lsof >/dev/null 2>&1; then
+    PREV_PIDS="$(lsof -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null || true)"
+    if [ -n "$PREV_PIDS" ]; then
+        for pid in $PREV_PIDS; do
+            CMD="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+            case "$CMD" in
+                *preview_server.py*)
+                    echo "🧹 Stopping previous preview_server.py process (PID $pid) on port $PORT..."
+                    kill -TERM "$pid" 2>/dev/null || true
+                    sleep 1
+                    ;;
+            esac
+        done
+    fi
+
+    # If port is still occupied by another app, advance to the next free port
+    while lsof -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; do
+        PORT=$((PORT + 1))
+        if [ "$PORT" -gt 65535 ]; then
+            echo "❌ Error: No available TCP port found." >&2
+            exit 1
+        fi
+    done
+fi
+
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "❌ Error: Python 3 is required to run the preview server." >&2
+    exit 1
+fi
 
 echo "======================================================="
-echo " 🌐 Starting local blog preview at http://localhost:$PORT"
+echo " 🌐 Starting local blog preview at http://127.0.0.1:$PORT"
 echo " Press Ctrl+C to stop the server"
 echo "======================================================="
 
-# Refresh FPL score if possible
-python3 scripts/update_fpl.py 2>/dev/null || true
-
-# Rebuild before previewing
-if [ -f "./build.sh" ]; then
-    bash ./build.sh
+# Refresh FPL score if network is available (non-fatal offline)
+if ! python3 "$DIR/scripts/update_fpl.py" >/dev/null 2>&1; then
+    echo "ℹ️ Skipping live FPL refresh (offline or API unavailable); using existing fpl.json."
 fi
 
-# Open browser after a brief moment
-(sleep 1 && open "http://localhost:$PORT") &
+# Open browser on macOS after brief startup delay
+if command -v open >/dev/null 2>&1; then
+    (sleep 1 && open "http://127.0.0.1:$PORT") &
+fi
 
-# Start server with live rebuilding & cache-busting
-if command -v python3 >/dev/null 2>&1 && [ -f "scripts/preview_server.py" ]; then
-    python3 scripts/preview_server.py "$PORT"
-elif command -v python3 >/dev/null 2>&1; then
-    python3 -m http.server "$PORT"
-elif command -v ruby >/dev/null 2>&1; then
-    ruby -run -e httpd . -p "$PORT"
+# Start localhost-only server (preview_server.py performs the initial build)
+if [ -f "$DIR/scripts/preview_server.py" ]; then
+    python3 "$DIR/scripts/preview_server.py" "$PORT"
 else
-    echo "❌ Error: Neither Python 3 nor Ruby is available to serve files."
-    exit 1
+    bash "$DIR/build.sh"
+    python3 -m http.server "$PORT" --bind 127.0.0.1
 fi

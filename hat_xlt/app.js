@@ -111,12 +111,27 @@
     }
   };
 
+  function hasOwn(obj, key) {
+    return Object.prototype.hasOwnProperty.call(obj, key);
+  }
+
+  function clearElement(el) {
+    if (typeof el.replaceChildren === "function") {
+      el.replaceChildren();
+    } else {
+      while (el.firstChild) el.removeChild(el.firstChild);
+    }
+  }
+
   // -------------------------------------------------------------------------
   // 2. Interactive HAT Simulator (Canvas)
   // -------------------------------------------------------------------------
   var simCanvas = document.getElementById("hat-sim-canvas");
   var sliderSource = document.getElementById("slider-source-shift");
   var sliderSlope = document.getElementById("slider-transfer-slope");
+  var simCssW = 460;
+  var simCssH = 360;
+  var simLastDpr = 0;
 
   function betaWeights(meanS, nBins) {
     // Smooth unimodal/bimodal mixture over [0, 1] controlled by meanS in [0.15, 0.88]
@@ -139,8 +154,12 @@
 
   function updateSimulator() {
     if (!simCanvas || !sliderSource || !sliderSlope) return;
+    var ctx = simCanvas.getContext("2d");
+    if (!ctx) return;
+
     var meanS = parseFloat(sliderSource.value);
     var slopeM = parseFloat(sliderSlope.value);
+    if (!Number.isFinite(meanS) || !Number.isFinite(slopeM)) return;
 
     document.getElementById("val-source-shift").textContent = Math.round(meanS * 100) + "%";
     document.getElementById("val-transfer-slope").textContent = slopeM.toFixed(2);
@@ -172,15 +191,16 @@
     document.getElementById("sim-out-ts").textContent = (tsVal * 100).toFixed(1) + "%";
     document.getElementById("sim-out-hat").textContent = (hatVal * 100).toFixed(1);
 
-    // Draw Canvas
+    // Draw Canvas (reallocate backing buffer only when DPR changes)
     var dpr = window.devicePixelRatio || 1;
-    var cssW = 460;
-    var cssH = 360;
-    simCanvas.width = cssW * dpr;
-    simCanvas.height = cssH * dpr;
-    var ctx = simCanvas.getContext("2d");
-    ctx.scale(dpr, dpr);
-
+    var cssW = simCssW;
+    var cssH = simCssH;
+    if (dpr !== simLastDpr) {
+      simCanvas.width = Math.round(cssW * dpr);
+      simCanvas.height = Math.round(cssH * dpr);
+      simLastDpr = dpr;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
 
     var padL = 52, padR = 22, padT = 24, padB = 44;
@@ -306,16 +326,32 @@
   }
 
   if (sliderSource && sliderSlope) {
-    sliderSource.addEventListener("input", updateSimulator);
-    sliderSlope.addEventListener("input", updateSimulator);
-
     var presetBtns = document.querySelectorAll("[data-sim-preset]");
+
+    function clearPresetSelection() {
+      presetBtns.forEach(function (b) {
+        b.classList.remove("active");
+        b.setAttribute("aria-pressed", "false");
+      });
+    }
+
+    function onSliderInput() {
+      clearPresetSelection();
+      updateSimulator();
+    }
+
+    sliderSource.addEventListener("input", onSliderInput);
+    sliderSlope.addEventListener("input", onSliderInput);
+
     presetBtns.forEach(function (btn) {
       btn.addEventListener("click", function () {
-        presetBtns.forEach(function (b) { b.classList.remove("active"); });
+        clearPresetSelection();
         btn.classList.add("active");
-        sliderSource.value = btn.getAttribute("data-src");
-        sliderSlope.value = btn.getAttribute("data-slope");
+        btn.setAttribute("aria-pressed", "true");
+        var srcVal = btn.getAttribute("data-src");
+        var slopeVal = btn.getAttribute("data-slope");
+        if (srcVal !== null) sliderSource.value = srcVal;
+        if (slopeVal !== null) sliderSlope.value = slopeVal;
         updateSimulator();
       });
     });
@@ -341,10 +377,11 @@
   }
 
   function renderInspector() {
+    if (!hasOwn(BENCHMARKS, state.benchmark)) return;
     var benchObj = BENCHMARKS[state.benchmark];
     var m = getModelById(state.selectedModelId);
+    if (!hasOwn(benchObj.rows, m.id)) return;
     var d = benchObj.rows[m.id];
-    if (!d) return;
 
     document.getElementById("inspector-model-name").textContent = m.name;
     document.getElementById("inspector-bench-name").textContent = benchObj.label + " · Cutoff " + m.cutoff;
@@ -357,7 +394,56 @@
     document.getElementById("insp-hat").textContent = d.hat.toFixed(1) + " [" + d.ci[0].toFixed(1) + ", " + d.ci[1].toFixed(1) + "]";
   }
 
+  function updateRowSelectionInPlace(tbody, selectedId) {
+    var rows = tbody.querySelectorAll("tr");
+    rows.forEach(function (row) {
+      var isSelected = row.getAttribute("data-model-id") === selectedId;
+      row.classList.toggle("selected-row", isSelected);
+      row.setAttribute("aria-selected", isSelected ? "true" : "false");
+    });
+  }
+
+  function buildModelCell(m) {
+    var td = document.createElement("td");
+    var nameSpan = document.createElement("span");
+    nameSpan.className = "model-cell-name";
+    nameSpan.textContent = m.name;
+    var metaSpan = document.createElement("span");
+    metaSpan.className = "model-cell-meta";
+    metaSpan.textContent = m.family + " · " + m.cutoff;
+    td.appendChild(nameSpan);
+    td.appendChild(metaSpan);
+    return td;
+  }
+
+  function buildHatCell(d) {
+    var td = document.createElement("td");
+    td.className = "num hat-bar-cell";
+
+    var scoreWrap = document.createElement("div");
+    var mainSpan = document.createElement("span");
+    mainSpan.className = "hat-score-main";
+    mainSpan.textContent = d.hat.toFixed(1);
+    var ciSpan = document.createElement("span");
+    ciSpan.className = "hat-ci-sub";
+    ciSpan.textContent = "[" + d.ci[0].toFixed(1) + ", " + d.ci[1].toFixed(1) + "]";
+    scoreWrap.appendChild(mainSpan);
+    scoreWrap.appendChild(ciSpan);
+
+    var track = document.createElement("div");
+    track.className = "hat-mini-track";
+    var fill = document.createElement("div");
+    fill.className = "hat-mini-fill";
+    fill.style.width = Math.max(0, Math.min(100, d.hat)) + "%";
+    track.appendChild(fill);
+
+    td.appendChild(scoreWrap);
+    td.appendChild(track);
+    return td;
+  }
+
   function renderLeaderboard() {
+    if (!hasOwn(BENCHMARKS, state.benchmark)) return;
     var benchObj = BENCHMARKS[state.benchmark];
     var thead = document.getElementById("leaderboard-thead");
     var tbody = document.getElementById("leaderboard-tbody");
@@ -380,14 +466,24 @@
       state.sortDir = -1;
     }
 
-    thead.innerHTML = "";
+    clearElement(thead);
     var trHead = document.createElement("tr");
     cols.forEach(function (col) {
       var th = document.createElement("th");
+      th.scope = "col";
       if (col.numeric) th.className = "num";
-      var arrow = state.sortKey === col.key ? (state.sortDir === -1 ? " ▼" : " ▲") : "";
-      th.textContent = col.label + arrow;
-      th.addEventListener("click", function () {
+      var isActiveSort = state.sortKey === col.key;
+      th.setAttribute(
+        "aria-sort",
+        isActiveSort ? (state.sortDir === -1 ? "descending" : "ascending") : "none"
+      );
+
+      var sortBtn = document.createElement("button");
+      sortBtn.type = "button";
+      sortBtn.className = "sort-header-btn";
+      var arrow = isActiveSort ? (state.sortDir === -1 ? " ▼" : " ▲") : "";
+      sortBtn.textContent = col.label + arrow;
+      sortBtn.addEventListener("click", function () {
         if (state.sortKey === col.key) {
           state.sortDir *= -1;
         } else {
@@ -396,12 +492,14 @@
         }
         renderLeaderboard();
       });
+
+      th.appendChild(sortBtn);
       trHead.appendChild(th);
     });
     thead.appendChild(trHead);
 
     var filtered = MODELS.filter(function (m) {
-      return state.family === "All" || m.family === state.family;
+      return hasOwn(benchObj.rows, m.id) && (state.family === "All" || m.family === state.family);
     });
 
     filtered.sort(function (a, b) {
@@ -417,17 +515,17 @@
       state.selectedModelId = filtered[0].id;
     }
 
-    tbody.innerHTML = "";
+    clearElement(tbody);
     filtered.forEach(function (m) {
       var d = benchObj.rows[m.id];
       var tr = document.createElement("tr");
-      if (m.id === state.selectedModelId) tr.className = "selected-row";
+      var isSelected = m.id === state.selectedModelId;
+      tr.setAttribute("data-model-id", m.id);
+      tr.tabIndex = 0;
+      tr.setAttribute("aria-selected", isSelected ? "true" : "false");
+      if (isSelected) tr.className = "selected-row";
 
-      var tdName = document.createElement("td");
-      tdName.innerHTML =
-        '<span class="model-cell-name">' + m.name + '</span>' +
-        '<span class="model-cell-meta">' + m.family + ' · ' + m.cutoff + '</span>';
-      tr.appendChild(tdName);
+      tr.appendChild(buildModelCell(m));
 
       var tdSrc = document.createElement("td");
       tdSrc.className = "num";
@@ -451,18 +549,20 @@
         tr.appendChild(tdTs);
       }
 
-      var tdHat = document.createElement("td");
-      tdHat.className = "num hat-bar-cell";
-      tdHat.innerHTML =
-        '<div><span class="hat-score-main">' + d.hat.toFixed(1) + '</span>' +
-        '<span class="hat-ci-sub">[' + d.ci[0].toFixed(1) + ', ' + d.ci[1].toFixed(1) + ']</span></div>' +
-        '<div class="hat-mini-track"><div class="hat-mini-fill" style="width:' + Math.min(100, d.hat) + '%"></div></div>';
-      tr.appendChild(tdHat);
+      tr.appendChild(buildHatCell(d));
 
-      tr.addEventListener("click", function () {
+      function selectRow() {
         state.selectedModelId = m.id;
-        renderLeaderboard();
+        updateRowSelectionInPlace(tbody, m.id);
         renderInspector();
+      }
+
+      tr.addEventListener("click", selectRow);
+      tr.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          selectRow();
+        }
       });
 
       tbody.appendChild(tr);
@@ -471,20 +571,34 @@
     renderInspector();
   }
 
-  document.querySelectorAll("[data-bench-tab]").forEach(function (btn) {
+  var benchTabBtns = document.querySelectorAll("[data-bench-tab]");
+  benchTabBtns.forEach(function (btn) {
     btn.addEventListener("click", function () {
-      document.querySelectorAll("[data-bench-tab]").forEach(function (b) { b.classList.remove("active"); });
+      var nextBench = btn.getAttribute("data-bench-tab");
+      if (!nextBench || !hasOwn(BENCHMARKS, nextBench)) return;
+      benchTabBtns.forEach(function (b) {
+        b.classList.remove("active");
+        b.setAttribute("aria-selected", "false");
+      });
       btn.classList.add("active");
-      state.benchmark = btn.getAttribute("data-bench-tab");
+      btn.setAttribute("aria-selected", "true");
+      state.benchmark = nextBench;
       renderLeaderboard();
     });
   });
 
-  document.querySelectorAll("[data-family-filter]").forEach(function (btn) {
+  var familyFilterBtns = document.querySelectorAll("[data-family-filter]");
+  familyFilterBtns.forEach(function (btn) {
     btn.addEventListener("click", function () {
-      document.querySelectorAll("[data-family-filter]").forEach(function (b) { b.classList.remove("active"); });
+      var nextFamily = btn.getAttribute("data-family-filter");
+      if (!nextFamily) return;
+      familyFilterBtns.forEach(function (b) {
+        b.classList.remove("active");
+        b.setAttribute("aria-pressed", "false");
+      });
       btn.classList.add("active");
-      state.family = btn.getAttribute("data-family-filter");
+      btn.setAttribute("aria-pressed", "true");
+      state.family = nextFamily;
       renderLeaderboard();
     });
   });
@@ -494,16 +608,52 @@
   // -------------------------------------------------------------------------
   // 4. Copy-to-Clipboard Buttons
   // -------------------------------------------------------------------------
+  function copyText(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        if (ok) resolve();
+        else reject(new Error("execCommand copy failed"));
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
   document.querySelectorAll("[data-copy-target]").forEach(function (btn) {
+    var origLabel = btn.textContent;
+    var resetTimer = null;
+
     btn.addEventListener("click", function () {
       var targetId = btn.getAttribute("data-copy-target");
-      var el = document.getElementById(targetId);
+      var el = targetId ? document.getElementById(targetId) : null;
       if (!el) return;
-      navigator.clipboard.writeText(el.textContent).then(function () {
-        var orig = btn.textContent;
-        btn.textContent = "Copied!";
-        setTimeout(function () { btn.textContent = orig; }, 1600);
-      });
+
+      copyText(el.textContent || "")
+        .then(function () {
+          btn.textContent = "Copied!";
+        })
+        .catch(function () {
+          btn.textContent = "Copy failed";
+        })
+        .then(function () {
+          if (resetTimer !== null) clearTimeout(resetTimer);
+          resetTimer = setTimeout(function () {
+            btn.textContent = origLabel;
+            resetTimer = null;
+          }, 1600);
+        });
     });
   });
 })();

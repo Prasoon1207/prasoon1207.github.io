@@ -1,35 +1,42 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DIR"
 
-TITLE="$1"
+TITLE="${1:-}"
 if [ -z "$TITLE" ]; then
-    echo -n "Enter post title: "
+    printf '%s' "Enter post title: "
     read -r TITLE
 fi
 
 if [ -z "$TITLE" ]; then
-    echo "❌ Post title cannot be empty."
+    echo "❌ Post title cannot be empty." >&2
     exit 1
 fi
 
-TODAY=$(date +"%Y-%m-%d")
-# Slugify title
-SLUG=$(echo "$TITLE" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g' | sed -E 's/^-+|-+$//g')
-FILENAME="content/${TODAY}-${SLUG}.md"
+TODAY="$(date +"%Y-%m-%d")"
+# Slugify title (Bash 3.2 + BSD/GNU sed compatible)
+SLUG="$(printf '%s' "$TITLE" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
+if [ -z "$SLUG" ]; then
+    echo "❌ Could not generate a valid ASCII slug from title. Include at least one letter or digit." >&2
+    exit 1
+fi
 
+FILENAME="content/${TODAY}-${SLUG}.md"
 mkdir -p content
 
 if [ -f "$FILENAME" ]; then
-    echo "⚠️ File $FILENAME already exists."
+    echo "⚠️ File $FILENAME already exists." >&2
     exit 1
 fi
 
+# Escape backslashes and double quotes for safe YAML front matter
+SAFE_TITLE="$(printf '%s' "$TITLE" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+
 cat <<EOF > "$FILENAME"
 ---
-title: ${TITLE}
+title: "${SAFE_TITLE}"
 date: ${TODAY}
 reading_time: 3
 ---

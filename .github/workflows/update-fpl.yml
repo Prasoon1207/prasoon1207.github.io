@@ -6,30 +6,40 @@ on:
     - cron: '0 6,18 * * *'
   workflow_dispatch: # Allows manual trigger from the GitHub Actions tab
 
-permissions:
-  contents: write
+permissions: {}
+
+concurrency:
+  group: update-fpl
+  cancel-in-progress: false
 
 jobs:
   update-fpl:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
+        # Pin to a verified full commit SHA when updating actions online
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - name: Set up Python
+        # Pin to a verified full commit SHA when updating actions online
         uses: actions/setup-python@v5
         with:
-          python-version: '3.x'
+          python-version: '3.12'
 
       - name: Fetch latest FPL score
-        run: python scripts/update_fpl.py
+        run: python3 scripts/update_fpl.py
 
       - name: Commit and push if fpl.json changed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet fpl.json; then
-            git add fpl.json
+          if ! git diff --quiet -- fpl.json; then
+            git add -- fpl.json
             git commit -m "chore: update FPL mood data [skip ci]"
             git push
           else
