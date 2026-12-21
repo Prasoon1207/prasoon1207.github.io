@@ -50,10 +50,10 @@ class TestInlineStyles(unittest.TestCase):
         self.assertIn("<i>italics</i>", out)
 
     def test_code_inside_link_label_is_preserved(self):
-        out = parse_inline_styles("See [`microduck-harness`](https://github.com/Prasoon1207/microduck-harness).")
+        out = parse_inline_styles("See [`example-repo`](https://github.com/example/example-repo).")
         self.assertEqual(
             out,
-            'See <a href="https://github.com/Prasoon1207/microduck-harness"><code>microduck-harness</code></a>.',
+            'See <a href="https://github.com/example/example-repo"><code>example-repo</code></a>.',
         )
 
     def test_link_with_balanced_parens_and_preceding_brackets(self):
@@ -108,14 +108,14 @@ class TestBlockParser(unittest.TestCase):
 
     def test_raw_html_widget_passthrough_preserved(self):
         md = (
-            '<div id="md-widget-demo" class="md-harness-widget">\n'
+            '<div id="demo-widget" class="custom-widget">\n'
             '  <video src="../images/demo.mp4"></video>\n'
             "  <script>console.log('ok');</script>\n"
             "</div>\n\n"
             "After widget."
         )
         out = parse_markdown(md)
-        self.assertIn('<div id="md-widget-demo" class="md-harness-widget">', out)
+        self.assertIn('<div id="demo-widget" class="custom-widget">', out)
         self.assertIn("<script>console.log('ok');</script>", out)
         self.assertIn("<p>\n                After widget.\n            </p>", out)
 

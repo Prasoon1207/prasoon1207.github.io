@@ -69,30 +69,37 @@ class TestBuildSite(unittest.TestCase):
             with open(os.path.join(tmpdir, "index.html"), "r", encoding="utf-8") as f:
                 self.assertIn("The first one is coming soon.", f.read())
 
-    def test_real_posts_parse_cleanly_without_placeholder_leaks(self):
+    def test_real_posts_and_rich_fixture_parse_cleanly_without_placeholder_leaks(self):
         from scripts.sitegen.builder import CONTENT_DIR
         from scripts.sitegen.frontmatter import parse_markdown_file
         from scripts.sitegen.markdown_parser import parse_markdown
 
-        robotics_path = os.path.join(CONTENT_DIR, "2026-11-10-creation-of-a-simple-robotics-harness.md")
-        meta, body = parse_markdown_file(robotics_path)
-        self.assertEqual(meta["title"], "Creation of a Simple Robotics Harness")
+        mas_path = os.path.join(CONTENT_DIR, "2026-09-21-multi-agent-systems.md")
+        meta, body = parse_markdown_file(mas_path)
+        self.assertEqual(meta["title"], "The Illusion of Human-Like Collaboration")
         rendered = parse_markdown(body)
         self.assertNotIn("\x00", rendered)
-        self.assertIn('<pre><code class="language-python">', rendered)
-        self.assertIn('<div class="table-scroll">', rendered)
-        self.assertIn("id=\"md-widget-blind_sym\"", rendered)
-        self.assertIn("id=\"md-widget-waddle_fail\"", rendered)
-        self.assertIn("$$\\tau_{\\text{fall}}", rendered)
-        self.assertIn('href="https://github.com/Prasoon1207/microduck-harness"><code>microduck-harness</code></a>', rendered)
+        self.assertIn('href="https://twitter.com/PRASNLP"', rendered)
+        self.assertIn('href="mailto:prasoonbajpai786@gmail.com"', rendered)
 
-        mas_path = os.path.join(CONTENT_DIR, "2026-09-21-multi-agent-systems.md")
-        meta2, body2 = parse_markdown_file(mas_path)
-        self.assertEqual(meta2["title"], "The Illusion of Human-Like Collaboration")
-        rendered2 = parse_markdown(body2)
-        self.assertNotIn("\x00", rendered2)
-        self.assertIn('href="https://twitter.com/PRASNLP"', rendered2)
-        self.assertIn('href="mailto:prasoonbajpai786@gmail.com"', rendered2)
+        rich_md = (
+            "See [`example-repo`](https://example.com/repo).\n\n"
+            "```python\n"
+            "x = '<tag>'\n"
+            "```\n\n"
+            "| Col A | Col B |\n"
+            "| :--- | :---: |\n"
+            "| `val_1` | $0.5\\text{ s}$ |\n\n"
+            '<div id="demo-widget" class="custom-widget"><p>Widget</p></div>\n\n'
+            "$$\\tau = \\sqrt{h / g}$$\n"
+        )
+        rich_html = parse_markdown(rich_md)
+        self.assertNotIn("\x00", rich_html)
+        self.assertIn('<pre><code class="language-python">', rich_html)
+        self.assertIn('<div class="table-scroll">', rich_html)
+        self.assertIn('id="demo-widget"', rich_html)
+        self.assertIn("$$\\tau = \\sqrt{h / g}$$", rich_html)
+        self.assertIn('href="https://example.com/repo"><code>example-repo</code></a>', rich_html)
 
 
 if __name__ == "__main__":
